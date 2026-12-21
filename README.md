@@ -1,91 +1,109 @@
-# Calango Agro — Atividade 03 (Prefect)
+# Calango Agro — projeto final de orquestração
 
-Aluno: Heraldo Moraes
+**Aluno:** Heraldo Moraes  
+**Orquestrador:** Prefect 3.7.6  
+**Escopo:** coleta climática e cálculo acadêmico de indenizações rurais para uma carteira de exemplo em Minas Gerais.
 
-Projeto de orquestração climática para a Calango Agro. A carteira entregue contém 40 apólices distribuídas em 20 municípios de Minas Gerais.
+## Problema e contexto
+
+A Calango Agro precisa acompanhar risco de estiagem em uma carteira rural. O projeto reúne chuva acumulada dos últimos 30 dias, previsão dos próximos sete dias e temperatura atual de duas fontes. Em seguida, aplica regras por apólice, calcula valores, gera alertas e encaminha dados inconsistentes para conferência manual.
+
+A carteira de exemplo contém 40 apólices em 20 municípios. O pipeline produz relatórios de cálculo; não envia dinheiro nem altera contratos. Falhas e divergências bloqueiam a indenização automática.
 
 ## Arquitetura
 
-- Prefect 3.7.6 com API/UI e Postgres em Docker Compose.
-- Grupo de trabalho `calango-pool` do tipo `process`; o processo trabalhador e o código dos fluxos ficam na imagem construída pelo Dockerfile.
-- A coleta é um implantação diária às 06:00, no fuso `America/Sao_Paulo`.
-- Cada município distinto é consultado uma vez. O Prefect envia as tarefas para um `ThreadPoolTaskRunner` com até 10 tarefas de I/O concorrentes.
-- Open-Meteo fornece os 30 acumulados diários anteriores, a previsão de hoje mais os seis dias seguintes e uma temperatura atual. OpenWeatherMap fornece a segunda temperatura atual em Celsius.
-- A automação de implantação configurada em `prefect.yaml` inicia o fluxo de indenização somente quando a execução da implantação de coleta chega ao estado `Completed`. A implantação de indenização não tem agendamento.
-- Todos os processos trabalhadores montam o volume nomeado `calango-audit`. A coleta grava o JSON diário e uma soma de verificação SHA-256; o fluxo de indenização lê o arquivo desse volume e valida a soma de verificação antes de calcular.
-- O arquivo `latest_success.json` contém apenas a data de referência e o soma de verificação. Ele só é atualizado quando a coleta não ultrapassa o limite de falhas.
-
-## Como executar
-
-1. Instale Docker Desktop com Docker Compose disponível.
-2. Na raiz do repositório, copie `.env.example` para `.env` e altere `POSTGRES_PASSWORD` para uma senha local.
-3. Suba Postgres, servidor Prefect, grupo de trabalho e processo trabalhador:
-
-   ```powershell
-   docker compose -f docker-compose.yml up -d --build
-   ```
-
-4. Cadastre a chave real da OpenWeatherMap no Secret Block. O terminal solicita a entrada oculta; a chave não é argumento de linha de comando, arquivo do repositório nem log:
-
-   ```powershell
-   docker compose -f docker-compose.yml run --rm prefect-worker python scripts/configure_secret.py
-   ```
-
-5. Registre as implantações e a automação definida em `prefect.yaml`:
-
-   ```powershell
-   docker compose -f docker-compose.yml run --rm prefect-worker python deploy.py
-   ```
-
-6. Acesse [http://localhost:4200](http://localhost:4200). Na área **Grupos de trabalho (Work Pools)**, confirme `calango-pool` e o processo trabalhador ativo. Na área **Implantações (Deployments)**, confira `coleta-clima-diaria` e `indenizacao-apos-coleta`. Na área **Automações (Automations)**, confirme o gatilho que observa o estado Completed (concluído) da coleta e a ação que executa a indenização.
-7. Para iniciar a coleta manual, acesse **Implantações (Deployments) → coleta-clima-diaria → Executar (Run)**. A indenização é iniciada pela automação depois que a coleta é concluída com sucesso.
-
-Para acompanhar os serviços:
-
-```powershell
-docker compose -f docker-compose.yml ps
-docker compose -f docker-compose.yml logs -f prefect-worker
+```mermaid
+flowchart TD
+    A[Agendamento diário às 06:00] --> B[Fluxo de coleta no Prefect]
+    B --> C[Open-Meteo: chuva e previsão]
+    B --> D[OpenWeatherMap: temperatura atual]
+    C --> E[Relatório climático e SHA-256]
+    D --> E
+    E -->|Coleta aprovada| F[Automação do Prefect]
+    F --> G[Fluxo de cálculo por apólice]
+    G --> H[Relatório de indenizações e alertas]
+    P[(PostgreSQL: estado do Prefect)] --- B
+    V[(Volume Docker compartilhado)] --- E
+    V --- H
 ```
 
-## Demonstrar uma coleta com falha
+O Docker Compose inicia PostgreSQL 16, servidor Prefect, inicializador do grupo de trabalho e worker. O banco guarda deployments, execuções e estados. O worker monta o volume `calango-audit`, que conserva os relatórios após a recriação dos contêineres.
 
-Depois de cadastrar e validar a chave real, para produzir a evidência de bloqueio:
+`coleta-clima-diaria` roda às 06:00 no fuso `America/Sao_Paulo`. O Prefect cria uma tarefa por município, com até 10 consultas concorrentes via `ThreadPoolTaskRunner`. Uma automação inicia `indenizacao-apos-coleta` após o estado `Completed` da coleta. O segundo deployment não possui agendamento próprio.
 
-1. Na interface do Prefect, abra **Blocos (Blocks)** e altere temporariamente o Bloco de segredo (Secret Block) para um texto de teste inválido.
-2. Execute manualmente `coleta-clima-diaria`.
-3. Confirme que as tarefas tentam novamente, a coleta termina em **Failed** (falha) por ultrapassar 20% e não surge uma execução de indenização disparada pela automação.
-4. Restaure imediatamente a chave válida no Secret Block. Não use uma chave real nos prints, comandos, repositório ou logs.
+## Ferramentas e justificativas
 
-## Regras implementadas
+| Ferramenta | Aplicação | Justificativa |
+|---|---|---|
+| Prefect 3.7.6 | Tarefas, fluxos, agendamento, retries, automação e interface | Centraliza execução e observabilidade e permite ligar os fluxos por estado. |
+| Python 3.12 | Consulta, validação, cálculo e auditoria | Mantém a lógica modular e legível. |
+| Docker Compose | Servidor, banco e worker | Reproduz o ambiente com um comando. |
+| PostgreSQL 16 | Estado do Prefect | Preserva o histórico de execuções e deployments. |
+| Open-Meteo | Chuva diária e previsão | Fornece as janelas climáticas usadas pelas regras. |
+| OpenWeatherMap | Segunda temperatura atual | Permite detectar divergência; a chave fica em Secret Block. |
+| JSON e SHA-256 | Relatórios e integridade | Facilita leitura dos resultados e detecta alterações. |
+| `Decimal` | Valores em reais | Evita erro de arredondamento binário. |
 
-- **Crescimento e demora:** `.submit()` cria uma execução de tarefa por município distinto; o runner do Prefect processa chamadas de rede concorrentemente, sem threads escritas à mão.
-- **Falha de API:** cada tarefa tem três tentativas automáticas. Depois das tentativas, as outras tarefas continuam e a falha fica registrada. Acima de 20% dos municípios com falha, a execução da coleta termina no estado Failed (falha) e não publica o ponteiro de sucesso; portanto, a automação não é iniciada.
-- **Notebook desligado:** o servidor Prefect e os processos trabalhadores ficam em serviços Docker independentes, com agendamento diário e estado persistido em Postgres.
-- **Pagamento indevido e divergência:** diferença de temperatura acima de 3 °C marca o município como suspeito. Chuva de 30 dias igual a 0 mm também é encaminhada a conferência manual quando poderia acionar o gatilho. Município suspeito ou com falha não gera indenização nem alerta.
-- **Prova para auditoria:** cada município, valores diários de chuva, temperaturas, resultado de cada apólice e decisão ficam em JSON datado no volume compartilhado, acompanhados por SHA-256.
-- **Chave exposta:** a chave é lida de um Secret Block. A resposta HTTP é tratada sem `raise_for_status()`, porque essa exceção inclui a URL com os parâmetros da solicitação.
+## Regras e decisões técnicas
 
-## Saídas de auditoria
+1. A carteira é carregada e os municípios são deduplicados por coordenadas.
+2. Cada tarefa tenta até três vezes, com esperas de 5, 15 e 30 segundos.
+3. Divergência de temperatura acima de 3 °C, chuva de 30 dias igual a zero ou falha de consulta leva a conferência manual.
+4. Acima de 20% de municípios com falha, a coleta termina em erro e não publica o marcador de sucesso. Assim, a automação não inicia cálculos com dados parciais.
+5. Chuva abaixo do limite da apólice gera o valor calculado `valor segurado × fator`. Chuva entre o limite e 120% dele, combinada com previsão inferior a 5 mm, gera alerta. Os demais casos ficam sem gatilho.
+6. Relatórios são gravados em JSON por data. A escrita é atômica e cada arquivo recebe SHA-256. O fluxo de indenização verifica o hash da coleta antes do cálculo.
+7. Os caminhos por data são sobrescritos numa nova execução do mesmo dia, evitando duplicação por anexação. O marcador `latest_success.json` é invalidado enquanto a coleta está em andamento e só volta a apontar para uma coleta aprovada.
+8. A chave OpenWeatherMap nunca é armazenada no repositório, em `.env`, em logs ou em capturas. O comando de configuração pede a chave interativamente.
+9. O sistema só calcula e registra resultados. Não efetua pagamentos.
 
-No volume Docker `calango-audit`:
+## Executar do zero
 
-- `/data/YYYY-MM-DD/coleta.json` e `coleta.json.sha256`
-- `/data/YYYY-MM-DD/indenizacoes.json` e `indenizacoes.json.sha256`
-- `/data/latest_success.json` e seu soma de verificação
+### Pré-requisitos
 
-O soma de verificação da coleta também é gravado no ponteiro e conferido antes do cálculo de indenizações. Para ler os arquivos no container:
+- Docker Desktop instalado e com o mecanismo Docker em execução.
+- Acesso à internet.
+- Chave válida da OpenWeatherMap para a consulta de clima atual.
 
-```powershell
-docker compose -f docker-compose.yml exec prefect-worker sh -c "find /data -maxdepth 2 -type f -print"
-```
+### Passos
 
-## Evidências
+1. Clone o repositório e abra um terminal na pasta do projeto.
+2. Copie `.env.example` para `.env` e defina `POSTGRES_PASSWORD`.
+3. Construa e inicie o ambiente:
 
-O arquivo `EVIDENCIAS.md` registra as verificações locais e as capturas que ainda precisam ser feitas após iniciar o ambiente. Não há prints de execução real nesta entrega: a chave OpenWeatherMap não foi fornecida e os serviços ainda precisam ser iniciados no Docker do usuário. Não use capturas simuladas como evidência de execução real.
+   ```powershell
+   docker compose up -d --build
+   ```
+
+4. Cadastre a chave da API. O valor é solicitado sem ser exibido:
+
+   ```powershell
+   docker compose run --rm prefect-worker python scripts/configure_secret.py
+   ```
+
+5. Registre os deployments e a automação:
+
+   ```powershell
+   docker compose run --rm prefect-worker python deploy.py
+   ```
+
+6. Acesse `http://localhost:4200`. Confira o grupo `calango-pool`, o worker ativo, os deployments `coleta-clima-diaria` e `indenizacao-apos-coleta`, e a automação de conclusão.
+7. Para uma coleta imediata, acesse **Deployments → coleta-clima-diaria → Run**. A coleta também roda diariamente às 06:00.
+8. Consulte serviços e logs com `docker compose ps` e `docker compose logs -f prefect-worker`.
+9. Encerre sem remover os dados com `docker compose down`.
+
+O volume `calango-audit` contém `/data/AAAA-MM-DD/coleta.json`, `coleta.json.sha256`, `indenizacoes.json`, `indenizacoes.json.sha256` e `latest_success.json`.
+
+## Pitch em vídeo
+
+O vídeo exigido deve durar de 5 a 10 minutos e mostrar uma execução real na interface do Prefect. Deve explicar problema, arquitetura, demonstração e decisões técnicas. O roteiro temporizado está em [`docs/roteiro-pitch.md`](docs/roteiro-pitch.md).
+
+Publique o vídeo como não listado no YouTube ou com permissão de visualização por link no Google Drive. Após gravar, substitua este texto pela URL final e teste o acesso sem login. Não use gravação simulada como prova de execução.
+
+**Link do vídeo:** pendente de gravação e publicação.
 
 ## Referências técnicas
 
-- [Prefect — executores de tarefas](https://docs.prefect.io/v3/concepts/task-runners)
-- [Prefect — gatilhos de implantação](https://docs.prefect.io/v3/how-to-guides/automations/creating-deployment-triggers)
-- [Open-Meteo — Forecast API](https://open-meteo.com/en/docs)
-- [OpenWeatherMap — Current Weather Data](https://openweathermap.org/api/current)
+- [Prefect: executores de tarefas](https://docs.prefect.io/v3/concepts/task-runners)
+- [Prefect: gatilhos de implantação](https://docs.prefect.io/v3/how-to-guides/automations/creating-deployment-triggers)
+- [Open-Meteo: API de previsão](https://open-meteo.com/en/docs)
+- [OpenWeatherMap: API de clima atual](https://openweathermap.org/api/current)
