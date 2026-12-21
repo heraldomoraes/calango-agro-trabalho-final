@@ -1,21 +1,15 @@
-# Evidências da Atividade 03
+# Evidências e situação da execução
 
 Aluno: Heraldo Moraes
 
-## Verificações locais
+## Conferências realizadas
 
-- Os arquivos Python foram compilados para conferir a sintaxe.
-- A configuração do Docker Compose foi validada com `docker compose config --quiet`.
-- O arquivo ZIP da entrega foi conferido.
+- A cópia contém 40 apólices distribuídas em 20 municípios.
+- O repositório contém fluxos Prefect, configuração Docker Compose, deployments, instruções e roteiro do pitch.
+- A documentação descreve o fluxo, as regras, os arquivos de auditoria e como executar do zero.
 
 ## Execução real
 
-As capturas das telas do Prefect e os registros de execução ainda precisam ser produzidos após iniciar os serviços Docker e cadastrar uma chave válida da OpenWeatherMap no Secret Block. Não foram incluídas capturas simuladas.
+Ainda não há captura de uma execução real. O mecanismo Docker não estava ativo neste ambiente e a inicialização do serviço foi bloqueada pelo sistema operacional. A chave OpenWeatherMap também não foi fornecida; ela deve ser cadastrada localmente no Secret Block pelo comando interativo indicado no README.
 
-## Capturas a incluir após a execução
-
-- Serviços em execução e worker conectado.
-- Deployments e automação configurados no Prefect.
-- Execução da coleta e execução de indenizações acionada após a coleta concluída.
-- Execução de falha controlada, sem acionamento de indenização.
-- Arquivos de auditoria e somas de verificação SHA-256 geradas no volume compartilhado.
+Não foram produzidas telas ou logs simulados. O pitch em vídeo ainda precisa ser gravado com a execução real e publicado em acesso por link; depois disso, inserir a URL no README.
